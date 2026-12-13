@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
 import { fetcher } from "@/app/utils/fetcher";
 import { familyGroup } from "@/lib/models/FamilyGroup";
@@ -10,6 +10,7 @@ import { GrantStatus } from "@/lib/constants/grantConstants";
 import { EffectiveDailyAllowance, ScreenTimeStats, ChildUser } from "@/lib/types/screentime";
 import { screenTimeSession } from "@/lib/models/ScreenTimeSession";
 import { getTodayDateString } from "@/lib/utils/dateTime";
+import { summariseSessions } from "@/lib/utils/sessions";
 import logger from "@/app/utils/clientLogger";
 
 // ============================================================================
@@ -100,6 +101,25 @@ const SWR_CONFIG = {
   revalidateOnFocus: false,
   revalidateOnReconnect: true,
 };
+
+// How often to look for new or changed sessions while viewing today
+const TODAY_SESSION_REFRESH_MS = 30000;
+
+/**
+ * The current time, refreshed on an interval, so that sessions in progress keep counting.
+ * @param intervalMs - How often to refresh, or 0 to stop refreshing
+ */
+function useNow(intervalMs: number): Date {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    if (intervalMs <= 0) return;
+    const timer = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+
+  return now;
+}
 
 // ============================================================================
 // Provider
@@ -386,15 +406,22 @@ export function useScreenTimeStats(
     SWR_CONFIG
   );
 
+  // Sessions can start or finish at any moment today, so keep checking. Past days do not change.
+  const isToday = date === getTodayDateString();
   const { data: sessionData, error: sessionError, isLoading: sessionLoading } = useSWR<screenTimeSession[]>(
     `/api/family/${familyGroupId}/child/${childId}/session/on-date/${date}`,
     fetcher,
-    SWR_CONFIG
+    { ...SWR_CONFIG, refreshInterval: isToday ? TODAY_SESSION_REFRESH_MS : 0 }
   );
 
-  // Calculate total consumed and remaining minutes
-  const totalConsumedMinutes = sessionData?.reduce((sum, record) => sum + record.duration, 0) ?? 0;
+  // Calculate total consumed and remaining minutes. A session in progress counts up to now.
+  const now = useNow(isToday ? TODAY_SESSION_REFRESH_MS : 0);
   const effectiveAllowedMinutes = screenTimeData?.effectiveAllowance?.effectiveAllowedMinutes ?? null;
+  const sessionSummary = useMemo(
+    () => summariseSessions(sessionData ?? [], now, effectiveAllowedMinutes),
+    [sessionData, now, effectiveAllowedMinutes]
+  );
+  const totalConsumedMinutes = sessionSummary.totalMinutes;
   const remainingMinutes = effectiveAllowedMinutes !== null
     ? effectiveAllowedMinutes - totalConsumedMinutes
     : null; // null means unlimited
@@ -431,6 +458,8 @@ export function useScreenTimeStats(
     dayOfWeek: screenTimeData?.dayOfWeek ?? "",
     effectiveAllowance: screenTimeData?.effectiveAllowance ?? emptyAllowance,
     sessionRecords: sessionData ?? [],
+    sessionViews: sessionSummary.views,
+    hasSessionInProgress: sessionSummary.hasInProgress,
     totalConsumedMinutes,
     remainingMinutes,
     isOverused: remainingMinutes !== null && remainingMinutes < 0,

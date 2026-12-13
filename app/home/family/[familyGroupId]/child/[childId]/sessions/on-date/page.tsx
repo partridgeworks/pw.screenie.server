@@ -8,7 +8,7 @@ import {
   formatMinutesToDisplay,
   parseDateFromQuery
 } from "@/lib/utils/dateTime";
-import { screenTimeSession } from "@/lib/models/ScreenTimeSession";
+import { SessionView } from "@/lib/utils/sessions";
 
 /**
  * Convert a Date to a fractional hour of the day (0-24)
@@ -30,10 +30,10 @@ function parseTimeToHour(timeStr: string | null): number | null {
 /**
  * Calculate the left position (%) and width (%) for a session bar
  */
-function getSessionBarStyles(session: screenTimeSession): { left: string; width: string } {
-  const startDate = new Date(session.startedAt);
+function getSessionBarStyles(view: SessionView): { left: string; width: string } {
+  const startDate = new Date(view.session.startedAt);
   const startHour = getHourOfDay(startDate);
-  const durationHours = session.duration / 60;
+  const durationHours = view.minutes / 60;
 
   // Calculate percentage of 24 hours
   const leftPercent = (startHour / 24) * 100;
@@ -64,7 +64,7 @@ export default function SessionsPage({
     childUser,
     dateDisplay,
     effectiveAllowance,
-    sessionRecords,
+    sessionViews,
     totalConsumedMinutes,
     isLoading,
     error
@@ -119,7 +119,7 @@ export default function SessionsPage({
         <div className="card-body p-4 md:p-8">
 
           {/* Hourly Breakdown */}
-          {sessionRecords.length > 0 && (
+          {sessionViews.length > 0 && (
             <div className="mb-8">
 
               <div className="p-0">
@@ -184,8 +184,10 @@ export default function SessionsPage({
                   ))}
 
                   {/* Session bars */}
-                  {sessionRecords.map((session, index) => {
-                    const styles = getSessionBarStyles(session);
+                  {sessionViews.map((view, index) => {
+                    const { session } = view;
+                    const styles = getSessionBarStyles(view);
+                    const inProgress = view.state === "in-progress";
                     // Use different colors for different sessions
                     const colors = [
                       "bg-primary",
@@ -199,7 +201,7 @@ export default function SessionsPage({
                     return (
                       <div
                         key={session._id}
-                        className={`absolute top-1 bottom-1 ${colorClass} rounded opacity-80 hover:opacity-100 transition-opacity`}
+                        className={`absolute top-1 bottom-1 ${colorClass} rounded opacity-80 hover:opacity-100 transition-opacity ${inProgress ? "animate-pulse" : ""}`}
                         style={{
                           left: styles.left,
                           width: styles.width
@@ -207,7 +209,7 @@ export default function SessionsPage({
                         title={`${new Date(session.startedAt).toLocaleTimeString([], {
                           hour: "2-digit",
                           minute: "2-digit"
-                        })} - ${formatMinutesToDisplay(session.duration)}`}
+                        })} - ${formatMinutesToDisplay(view.minutes)}${inProgress ? " so far (in progress)" : ""}`}
                       />
                     );
                   })}
@@ -220,7 +222,7 @@ export default function SessionsPage({
           {/* Sessions Table */}
           
             <div className="p-0">
-              {sessionRecords.length > 0 ? (
+              {sessionViews.length > 0 ? (
                 <div className="overflow-x-auto">
                   <table className="table table-sm">
                     <thead>
@@ -230,7 +232,7 @@ export default function SessionsPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {sessionRecords.map((record) => (
+                      {sessionViews.map(({ session: record, minutes, state }) => (
                         <tr key={record._id}>
                           <td className="text-base-content/70">
                             {new Date(record.startedAt).toLocaleTimeString([], {
@@ -238,7 +240,20 @@ export default function SessionsPage({
                               minute: "2-digit"
                             })}
                           </td>
-                          <td>{formatMinutesToDisplay(record.duration)}</td>
+                          <td>
+                            {formatMinutesToDisplay(minutes)}
+                            {state === "in-progress" && (
+                              <span className="badge badge-success badge-sm ml-2">In progress</span>
+                            )}
+                            {state === "unconfirmed" && (
+                              <span
+                                className="badge badge-ghost badge-sm ml-2"
+                                title="The device reported the start of this session but not the end. The duration is an estimate."
+                              >
+                                Estimated
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

@@ -2,16 +2,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { tryGetCurrentUserForAPI, requireWritePermission, requireReadPermission } from "@/lib/server/auth";
 import { findUserById } from "@/lib/db/Users";
 import { isUserParentInGroup, isUserChildInGroup } from "@/lib/db/FamilyGroups";
-import { createScreenTimeSession } from "@/lib/db/ScreenTimeSessions";
+import { upsertScreenTimeSession } from "@/lib/db/ScreenTimeSessions";
+import { SessionStatus, SESSION_STATUSES } from "@/lib/constants/sessionConstants";
 import logger from "@/lib/utils/serverLogger";
 
 /**
  * POST /api/family/[familyGroupId]/child/[childId]/session
- * Create a new screen time session record
+ * Record a screen time session reported by a device
  * 
  * Body:
  * - startedAt: string (ISO 8601 date-time format) - when the session started
  * - duration: number (minutes of the session)
+ * - status: "active" | "completed" (optional, defaults to "completed")
+ * 
+ * A session is identified by its child and startedAt, so sending the same session again updates
+ * the existing record. A device may send "active" when a session starts (duration = the minimum
+ * it will charge) and must send "completed" with the final duration when it ends. The "active"
+ * report is optional: a session that is only ever sent as "completed" is recorded normally.
+ * 
+ * Returns 201 if a record was created, 200 if an existing record was updated or left unchanged.
  * 
  * Does NOT require write permission (used by child devices to log their sessions)
  */
@@ -36,6 +45,15 @@ export async function POST(
     // Parse request body
     const body = await req.json();
     const { startedAt, duration } = body;
+    const status: SessionStatus = body.status ?? SessionStatus.COMPLETED;
+
+    // Validate status
+    if (!SESSION_STATUSES.includes(status)) {
+      return NextResponse.json(
+        { message: "status must be 'active' or 'completed'" },
+        { status: 400 }
+      );
+    }
 
     // Validate startedAt
     if (!startedAt || typeof startedAt !== "string") {
@@ -88,23 +106,24 @@ export async function POST(
       );
     }
 
-    // Create the session record
-    const session = await createScreenTimeSession(
+    // Create the session record, or update the one already stored for this start time
+    const { session, created } = await upsertScreenTimeSession(
       familyGroupId,
       childId,
       parsedStartedAt,
-      duration
+      duration,
+      status
     );
 
-    return NextResponse.json(session, { status: 201 });
+    return NextResponse.json(session, { status: created ? 201 : 200 });
   } catch (error) {
     const err = error as Error;
     logger.error(
       "[API/family/[familyGroupId]/child/[childId]/session]",
-      `Failed to create session record: ${err.message}`
+      `Failed to record session: ${err.message}`
     );
     return NextResponse.json(
-      { message: "Failed to create screen time session record" },
+      { message: "Failed to record screen time session" },
       { status: 500 }
     );
   }

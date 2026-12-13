@@ -1,6 +1,7 @@
 import { dailyAllowance } from "@/lib/models/ScreenTimeAllowance";
 import { screenTimeGrant } from "@/lib/models/ScreenTimeGrant";
 import { screenTimeSession } from "@/lib/models/ScreenTimeSession";
+import { SessionView } from "@/lib/utils/sessions";
 
 /**
  * Effective daily allowance for a specific date, after applying grants
@@ -44,7 +45,11 @@ export interface ScreenTimeStats {
   effectiveAllowance: EffectiveDailyAllowance;
   /** Session records for the date */
   sessionRecords: screenTimeSession[];
-  /** Total minutes consumed across all sessions */
+  /** Sessions with the minutes each one counts for, including an estimate for any in progress */
+  sessionViews: SessionView[];
+  /** Whether a session is in progress right now */
+  hasSessionInProgress: boolean;
+  /** Total minutes consumed across all sessions (sessions in progress count up to now) */
   totalConsumedMinutes: number;
   /** Remaining minutes (null = unlimited, can be negative if overused) */
   remainingMinutes: number | null;

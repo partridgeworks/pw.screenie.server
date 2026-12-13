@@ -1,15 +1,21 @@
 import mongoose, { Schema, Types } from "mongoose";
+import { SessionStatus, SESSION_STATUSES } from "@/lib/constants/sessionConstants";
 
 /**
  * Screen time session document interface
  * Tracks individual screen time sessions for a child on any given date
  * Multiple sessions can exist per child per family per date
+ *
+ * A session is identified by (familyId, childId, startedAt). The device may report the same
+ * session more than once: first as "active" shortly after it starts, then as "completed" with the
+ * final duration. Both reports update the same record. See upsertScreenTimeSession().
  */
 interface IScreenTimeSession {
   childId: Types.ObjectId;
   familyId: Types.ObjectId;
   startedAt: Date; // Date and time when the session started
-  duration: number; // Duration in minutes
+  duration: number; // Duration in minutes. For an active session: the minimum that will be charged.
+  status: SessionStatus;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -44,6 +50,11 @@ const ScreenTimeSessionSchema = new Schema<IScreenTimeSession>(
         },
         message: "duration must be an integer between 0 and 1440"
       }
+    },
+    status: {
+      type: String,
+      enum: SESSION_STATUSES,
+      default: SessionStatus.COMPLETED
     }
   },
   { timestamps: { createdAt: "createdAt", updatedAt: "updatedAt" } }
@@ -64,6 +75,7 @@ export type screenTimeSession = {
   familyId: string;
   startedAt: Date;
   duration: number;
+  status: SessionStatus;
   createdAt: Date;
   updatedAt: Date;
 };
